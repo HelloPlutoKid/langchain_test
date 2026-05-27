@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>Naive RAG 실행 과정</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-2: #273449;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-2: #facc15;
+    --success: #4ade80;
+    --danger: #f87171;
+    --border: #334155;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", "Noto Sans KR", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  header {
+    padding: 32px 48px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0 0 6px; font-size: 28px; }
+  header p { margin: 0; color: var(--muted); }
+  main { padding: 32px 48px 80px; max-width: 1200px; margin: 0 auto; }
+  h2 {
+    margin-top: 48px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid var(--accent);
+    font-size: 22px;
+  }
+  h3 { margin-top: 28px; color: var(--accent-2); }
+  code, pre {
+    font-family: "Cascadia Mono", "JetBrains Mono", "Consolas", monospace;
+    font-size: 13.5px;
+  }
+  code { background: #0b1220; color: #e2e8f0; padding: 2px 6px; border-radius: 4px; }
+  pre {
+    background: #0b1220;
+    border: 1px solid var(--border);
+    padding: 14px 16px;
+    border-radius: 8px;
+    overflow-x: auto;
+  }
+  .pipeline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 24px 0;
+  }
+  .step {
+    flex: 1 1 180px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    position: relative;
+  }
+  .step .num {
+    position: absolute;
+    top: -10px;
+    left: 14px;
+    background: var(--accent);
+    color: #0f172a;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .step h4 { margin: 6px 0 8px; font-size: 15px; color: var(--accent); }
+  .step p { margin: 0; color: var(--muted); font-size: 13px; }
+  .phase {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin: 20px 0;
+  }
+  .phase.query { border-left-color: var(--accent-2); }
+  .phase h3 { margin-top: 0; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 16px 0;
+    font-size: 14px;
+  }
+  th, td {
+    border: 1px solid var(--border);
+    padding: 10px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: var(--panel-2); color: var(--accent); }
+  .note {
+    background: rgba(250, 204, 21, 0.08);
+    border-left: 3px solid var(--accent-2);
+    padding: 12px 16px;
+    border-radius: 4px;
+    margin: 16px 0;
+    font-size: 14px;
+  }
+  .danger {
+    background: rgba(248, 113, 113, 0.08);
+    border-left: 3px solid var(--danger);
+    padding: 12px 16px;
+    border-radius: 4px;
+    margin: 16px 0;
+    font-size: 14px;
+  }
+  .ok { color: var(--success); }
+  .bad { color: var(--danger); }
+  .flow {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin: 20px 0;
+    overflow-x: auto;
+  }
+  .node {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 14px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .arrow { color: var(--accent); font-size: 18px; }
+  ul { padding-left: 22px; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Naive RAG 실행 과정</h1>
+  <p>LangChain + FAISS + OpenAI 기반 가장 단순한 RAG 파이프라인의 두 단계 흐름</p>
+</header>
+
+<main>
+
+<h2>전체 그림 — 두 개의 독립 단계</h2>
+<p>Naive RAG는 비용이 많이 드는 <strong>인덱싱(ingest)</strong>을 한 번만 수행하고, 이후 가벼운 <strong>질의(query)</strong>를 반복하는 구조다.</p>
+
+<div class="pipeline">
+  <div class="step"><span class="num">A</span><h4>Ingest (1회)</h4><p>문서 → 청크 → 임베딩 → FAISS 인덱스 파일 저장</p></div>
+  <div class="step"><span class="num">B</span><h4>Query (반복)</h4><p>질문 임베딩 → 유사 청크 검색 → LLM에게 컨텍스트와 함께 전달</p></div>
+</div>
+
+<h2>A. Ingest 단계 — <code>python ingest.py</code></h2>
+
+<div class="phase">
+  <h3>흐름도</h3>
+  <div class="flow">
+    <div class="node">data/*.md</div><span class="arrow">→</span>
+    <div class="node">DirectoryLoader</div><span class="arrow">→</span>
+    <div class="node">RecursiveCharacterTextSplitter</div><span class="arrow">→</span>
+    <div class="node">OpenAIEmbeddings</div><span class="arrow">→</span>
+    <div class="node">FAISS.from_documents</div><span class="arrow">→</span>
+    <div class="node">faiss_index/</div>
+  </div>
+</div>
+
+<h3>1. 문서 로드</h3>
+<pre>loader = DirectoryLoader(
+    "data",
+    glob="**/*.md",
+    loader_cls=TextLoader,
+    loader_kwargs={"encoding": "utf-8"},
+)
+docs = loader.load()   # → List[Document]</pre>
+<p><code>Document</code>는 <code>page_content</code>(텍스트) + <code>metadata</code>(파일 경로 등)로 구성된 객체다.</p>
+
+<h3>2. 청크 분할</h3>
+<pre>splitter = RecursiveCharacterTextSplitter(
+    chunk_size=500,
+    chunk_overlap=50,
+    separators=["\n\n", "\n", "。", ".", " ", ""],
+)
+splits = splitter.split_documents(docs)</pre>
+<table>
+  <tr><th>파라미터</th><th>의미</th><th>본 예제 값</th></tr>
+  <tr><td>chunk_size</td><td>한 청크의 최대 글자 수</td><td>500</td></tr>
+  <tr><td>chunk_overlap</td><td>인접 청크가 공유하는 글자 수 (문맥 잘림 방지)</td><td>50</td></tr>
+  <tr><td>separators</td><td>우선순위가 높은 구분자부터 시도. 한국어 마침표(。)와 영어 마침표 모두 포함.</td><td>—</td></tr>
+</table>
+
+<h3>3. 임베딩 — 텍스트를 1536차원 벡터로 변환</h3>
+<pre>embeddings = OpenAIEmbeddings(model="text-embedding-3-small")</pre>
+<p>이 시점에 OpenAI API 호출이 발생한다. 청크 수에 비례해 비용이 든다.</p>
+
+<h3>4. FAISS 인덱스 생성 및 저장</h3>
+<pre>vectorstore = FAISS.from_documents(splits, embeddings)
+vectorstore.save_local("faiss_index")</pre>
+<p>저장되는 두 파일:</p>
+<ul>
+  <li><code>faiss_index/index.faiss</code> — 벡터 데이터 (이진 파일)</li>
+  <li><code>faiss_index/index.pkl</code> — 원본 텍스트와 메타데이터의 pickle</li>
+</ul>
+
+<div class="danger">
+  <strong>보안 주의:</strong> <code>index.pkl</code>은 pickle 파일이므로 신뢰할 수 없는 출처의 인덱스를 절대 로드하지 말 것. <code>query.py</code>가 <code>allow_dangerous_deserialization=True</code>를 요구하는 이유.
+</div>
+
+<h2>B. Query 단계 — <code>python query.py</code></h2>
+
+<div class="phase query">
+  <h3>흐름도</h3>
+  <div class="flow">
+    <div class="node">사용자 질문</div><span class="arrow">→</span>
+    <div class="node">FAISS.load_local</div><span class="arrow">→</span>
+    <div class="node">retriever (k=3)</div><span class="arrow">→</span>
+    <div class="node">format_docs</div><span class="arrow">→</span>
+    <div class="node">ChatPromptTemplate</div><span class="arrow">→</span>
+    <div class="node">ChatOpenAI (gpt-4o-mini)</div><span class="arrow">→</span>
+    <div class="node">StrOutputParser</div><span class="arrow">→</span>
+    <div class="node">답변</div>
+  </div>
+</div>
+
+<h3>1. 인덱스 로드</h3>
+<pre>vectorstore = FAISS.load_local(
+    "faiss_index",
+    embeddings,
+    allow_dangerous_deserialization=True,
+)
+retriever = vectorstore.as_retriever(search_kwargs={"k": 3})</pre>
+<p><code>k=3</code>이므로 질문과 가장 유사한 청크 3개가 검색된다.</p>
+
+<h3>2. LCEL 체인 구성</h3>
+<pre>chain = (
+    {"context": retriever | format_docs, "question": RunnablePassthrough()}
+    | prompt
+    | ChatOpenAI(model="gpt-4o-mini", temperature=0)
+    | StrOutputParser()
+)</pre>
+
+<table>
+  <tr><th>단계</th><th>입력</th><th>출력</th></tr>
+  <tr><td><code>retriever</code></td><td>질문 문자열</td><td>List[Document] (k개)</td></tr>
+  <tr><td><code>format_docs</code></td><td>List[Document]</td><td>구분자로 합친 단일 문자열</td></tr>
+  <tr><td><code>RunnablePassthrough()</code></td><td>질문 문자열</td><td>그대로 전달</td></tr>
+  <tr><td><code>prompt</code></td><td>{"context": str, "question": str}</td><td>ChatMessage 리스트</td></tr>
+  <tr><td><code>ChatOpenAI</code></td><td>ChatMessage 리스트</td><td>AIMessage (응답)</td></tr>
+  <tr><td><code>StrOutputParser</code></td><td>AIMessage</td><td>최종 문자열</td></tr>
+</table>
+
+<h3>3. 프롬프트 — 환각 억제 장치</h3>
+<pre>다음 컨텍스트만 사용해 한국어로 간결하게 답하세요.
+컨텍스트에 답이 없으면 '문서에서 찾을 수 없습니다'라고 답하세요.
+
+컨텍스트:
+{context}
+
+질문: {question}
+
+답변:</pre>
+<p>"컨텍스트에 없으면 모른다고 답하라"는 지시가 환각을 줄이는 핵심 요소다. <code>temperature=0</code>도 답변 일관성을 위한 선택.</p>
+
+<h2>실제 실행 예시</h2>
+
+<h3>1) 가상환경 + 설치</h3>
+<pre>cd C:\SOURCE_CODE\2026\langchain_test\naive_rag
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt</pre>
+
+<h3>2) .env 설정</h3>
+<pre>Copy-Item .env.example .env
+notepad .env
+# OPENAI_API_KEY=sk-... (새로 발급받은 키)</pre>
+
+<h3>3) 인덱스 생성</h3>
+<pre>python ingest.py</pre>
+<p>예상 출력:</p>
+<pre>[1/3] 문서 1개 로드 완료
+[2/3] 청크 7개 생성
+[3/3] 인덱스 저장 완료 -> C:\...\naive_rag\faiss_index</pre>
+
+<h3>4) 질의 REPL</h3>
+<pre>python query.py</pre>
+<pre>Q&gt; RAG가 뭐의 약자야?
+
+[검색된 청크 3개 미리보기]
+  1. # RAG와 LangChain 기본 개념 ## RAG란 무엇인가 RAG의 풀네임은 Retrieval-Augmented Generation이며...
+  2. 1. 문서 로드 (Load): PDF, 웹 페이지, 마크다운 등에서 원본 텍스트를 가져온다...
+  3. ## FAISS 소개 FAISS는 Facebook AI Research에서 개발한 벡터 유사도 검색 라이브러리이며...
+
+A&gt; RAG는 Retrieval-Augmented Generation의 약자입니다.</pre>
+
+<h2>검증 체크리스트</h2>
+<ul>
+  <li><span class="ok">✓</span> <code>ingest.py</code> 실행 후 <code>faiss_index/index.faiss</code> 와 <code>index.pkl</code>이 생긴다</li>
+  <li><span class="ok">✓</span> "RAG가 뭐의 약자야?" → "Retrieval-Augmented Generation" 포함</li>
+  <li><span class="ok">✓</span> "FAISS는 누가 개발했어?" → "Facebook AI Research" 포함</li>
+  <li><span class="ok">✓</span> "오늘 점심 추천해줘" → "문서에서 찾을 수 없습니다" 형태의 거부</li>
+  <li><span class="bad">✗</span> 위 거부가 안 되고 일반 지식으로 답한다면 → 프롬프트 강화 필요</li>
+</ul>
+
+<h2>다음 단계 — Naive에서 벗어나려면</h2>
+<table>
+  <tr><th>개선</th><th>방법</th></tr>
+  <tr><td>검색 정밀도</td><td>BM25 + 벡터 하이브리드, Cohere/BGE 재순위(rerank)</td></tr>
+  <tr><td>쿼리 품질</td><td>쿼리 재작성(query rewriting), HyDE</td></tr>
+  <tr><td>청크 전략</td><td>의미 기반 분할(semantic chunking), 부모-자식 청크</td></tr>
+  <tr><td>다단계 추론</td><td>LangGraph로 multi-hop, agentic RAG</td></tr>
+  <tr><td>평가</td><td>RAGAS로 faithfulness / answer_relevancy 측정</td></tr>
+</table>
+
+<div class="note">
+  <strong>학습 포인트:</strong> 이 예제의 각 단계를 의도적으로 망가뜨려 보면 RAG의 동작이 더 잘 보인다. 예: <code>k=1</code>로 줄이기, <code>chunk_size=100</code>으로 줄여 문맥이 잘리게 만들기, 프롬프트에서 "컨텍스트만 사용하라"를 빼고 환각이 생기는지 확인하기.
+</div>
+
+</main>
+</body>
+</html>
